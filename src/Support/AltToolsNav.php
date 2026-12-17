@@ -27,6 +27,7 @@ class AltToolsNav
         'spam' => ['Spam', 'mail-check', 'email-utility'],
         'privacy' => ['Privacy & security', 'security-lock', 'shield-key'],
         'editing' => ['Editing', 'pencil', 'content-writing'],
+        'social' => ['Social', 'share-mega-phone', 'earth'],
     ];
 
     /**
