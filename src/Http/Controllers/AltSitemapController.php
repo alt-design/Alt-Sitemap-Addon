@@ -405,7 +405,9 @@ class AltSitemapController
                 'id' => $entry->id,
                 'uri' => $entry->uri,
                 'title' => $entry->title,
-                'sitemap_priority' => (float) $entry->sitemap_priority,
+                // Null when the entry sets none (missing, empty or JSON null), so the
+                // collection's default applies. A cast would turn that into 0.0.
+                'sitemap_priority' => is_numeric($entry->sitemap_priority) ? (float) $entry->sitemap_priority : null,
                 'exclude_from_sitemap' => $entry->exclude_from_sitemap === 'true',
                 'published' => (bool) $entry->published,
                 'collection' => $entry->collection,
