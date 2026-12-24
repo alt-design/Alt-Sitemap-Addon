@@ -29,6 +29,8 @@ composer require alt-design/alt-sitemap
 After installation, access your sitemap at /sitemap.xml  
 
 > **Only entries/terms with a public URL are listed.** A collection (or taxonomy) with no **Route** configured produces no URLs, so its entries will never appear in the sitemap — split or not. Set a route in CP > Collections > *your collection* > Configure Collection > Routing & URLs.
+>
+> A term is also left out when its page would not open: its taxonomy has no term template (`{taxonomy}.show` unless you set another) and the site has no route of its own for the address. On a site that keeps its content in the database, anything the site's own model soft deletes is left out too.
 
 - Set priorities for entire collections/taxonomies in CP > Alt Tools > SEO > Alt Sitemap.
 - Exclude entire collections/taxonomies in CP > Alt Tools > SEO > Alt Sitemap.
