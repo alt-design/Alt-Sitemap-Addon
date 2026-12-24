@@ -8,18 +8,23 @@ use AltDesign\AltSitemap\Helpers\Data;
 use Carbon\Carbon;
 use Facades\Statamic\Version;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Response;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Statamic\CP\PublishForm;
+use Statamic\Eloquent\Entries\EntryModel;
+use Statamic\Eloquent\Taxonomies\TermModel;
 use Statamic\Entries\EntryCollection;
 use Statamic\Facades\Entry;
+use Statamic\Facades\Taxonomy;
 use Statamic\Facades\Term;
 use Statamic\Fields\Fields;
 use Statamic\Taxonomies\TermCollection;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class AltSitemapController
 {
@@ -253,7 +258,9 @@ class AltSitemapController
 
         if (config('statamic.eloquent-driver.terms.driver') === 'eloquent') {
             $terms = $this->getEloquentTerms()->filter(function ($term) use ($excludeTaxonomiesFromSitemap) {
-                return $term['exclude_from_sitemap'] === false && in_array($term['taxonomy'], $excludeTaxonomiesFromSitemap) === false;
+                return $term['exclude_from_sitemap'] === false &&
+                    in_array($term['taxonomy'], $excludeTaxonomiesFromSitemap) === false &&
+                    $this->termOpens($term['template'] ?? $this->termTemplate($term['taxonomy']), $term['uri'], $term['site']);
             });
 
             foreach ($terms as $term) {
@@ -262,7 +269,9 @@ class AltSitemapController
             }
         } else {
             $terms = $this->getFlatFileTerms()->filter(function ($term) use ($excludeTaxonomiesFromSitemap) {
-                return $term->exclude_from_sitemap === false && in_array($term->taxonomy->handle, $excludeTaxonomiesFromSitemap) === false;
+                return $term->exclude_from_sitemap === false &&
+                    in_array($term->taxonomy->handle, $excludeTaxonomiesFromSitemap) === false &&
+                    $this->termOpens($term->template(), $term->url(), $term->locale());
             });
 
             foreach ($terms as $term) {
@@ -299,7 +308,9 @@ class AltSitemapController
         }
 
         $terms = Term::all()->filter(function ($term) use ($excludeTaxonomiesFromSitemap) {
-            return $term->exclude_from_sitemap === false && in_array($term->taxonomy->handle, $excludeTaxonomiesFromSitemap) === false;
+            return $term->exclude_from_sitemap === false &&
+                in_array($term->taxonomy->handle, $excludeTaxonomiesFromSitemap) === false &&
+                $this->termOpens($term->template(), $term->url(), $term->locale());
         });
 
         foreach ($terms as $term) {
@@ -357,14 +368,79 @@ class AltSitemapController
         return Response::make($xml, 200, ['Content-Type' => 'application/xml']);
     }
 
+    /**
+     * Statamic answers "not found" for a term whose template does not exist, so it is only
+     * listed when the template is there or the site serves the address with its own route.
+     * On a multi-site install the template can sit in a folder named after the term's site.
+     */
+    private function termOpens(?string $template, ?string $uri, string $site): bool
+    {
+        if ($uri === null) {
+            return false;
+        }
+
+        return ($template && (view()->exists($template) || view()->exists("{$site}.{$template}"))) || $this->hasOwnRoute($uri);
+    }
+
+    /**
+     * A taxonomy can name its own term template from Statamic 5 on. Before that it is always
+     * the handle's show view.
+     */
+    private function termTemplate(string $handle): string
+    {
+        $taxonomy = Taxonomy::findByHandle($handle);
+
+        return $taxonomy && method_exists($taxonomy, 'termTemplate') ? $taxonomy->termTemplate() : $handle . '.show';
+    }
+
+    private function hasOwnRoute(string $uri): bool
+    {
+        // Routes are matched without the subfolder a site may be installed in, which url() adds.
+        $url = Str::startsWith($uri, '/') ? request()->getSchemeAndHttpHost() . $uri : $uri;
+
+        try {
+            return Route::getRoutes()->match(Request::create($url))->getName() !== 'statamic.site';
+        } catch (HttpExceptionInterface) {
+            return false;
+        }
+    }
+
+    /**
+     * Rows as the site's own model sees them, so anything it soft deletes is left out.
+     */
+    private function eloquentRows(string $repository, string $defaultModel): Builder
+    {
+        return config("statamic.eloquent-driver.{$repository}.model", $defaultModel)::query()->toBase();
+    }
+
+    /**
+     * Null when none is set (missing, empty or JSON null), so the default for the collection
+     * or taxonomy applies. A cast would turn that into 0.0.
+     */
+    private function storedPriority(mixed $value): ?float
+    {
+        return is_numeric($value) ? (float) $value : null;
+    }
+
+    /**
+     * MySQL reads a JSON null back as the word "null".
+     */
+    private function storedString(?string $value): ?string
+    {
+        return in_array($value, ['', 'null'], true) ? null : $value;
+    }
+
     private function getEloquentTerms(): Collection
     {
-        return DB::table('taxonomy_terms')
+        return $this->eloquentRows('terms', TermModel::class)
             ->select(
                 'id',
                 'site',
                 'slug',
                 'uri',
+                'data->template as template',
+                'data->sitemap_priority as sitemap_priority',
+                'data->exclude_from_sitemap as exclude_from_sitemap',
                 'taxonomy',
                 'created_at',
                 'updated_at',
@@ -377,7 +453,9 @@ class AltSitemapController
                     'slug' => $entry->slug,
                     'uri' => $entry->uri,
                     'taxonomy' => $entry->taxonomy,
-                    'exclude_from_sitemap' => $entry->exclude_from_sitemap ?? false,
+                    'template' => $this->storedString($entry->template),
+                    'sitemap_priority' => $this->storedPriority($entry->sitemap_priority),
+                    'exclude_from_sitemap' => filter_var($entry->exclude_from_sitemap, FILTER_VALIDATE_BOOLEAN),
                     'created_at' => Carbon::make($entry->created_at)->format('Y-m-d\TH:i:sP'),
                     'updated_at' => Carbon::make($entry->updated_at)->format('Y-m-d\TH:i:sP'),
                 ];
@@ -391,7 +469,7 @@ class AltSitemapController
 
     private function getEloquentEntries(): Collection
     {
-        return DB::table('entries')->select(
+        return $this->eloquentRows('entries', EntryModel::class)->select(
             'id',
             'uri',
             'data->title as title',
@@ -405,10 +483,8 @@ class AltSitemapController
                 'id' => $entry->id,
                 'uri' => $entry->uri,
                 'title' => $entry->title,
-                // Null when the entry sets none (missing, empty or JSON null), so the
-                // collection's default applies. A cast would turn that into 0.0.
-                'sitemap_priority' => is_numeric($entry->sitemap_priority) ? (float) $entry->sitemap_priority : null,
-                'exclude_from_sitemap' => $entry->exclude_from_sitemap === 'true',
+                'sitemap_priority' => $this->storedPriority($entry->sitemap_priority),
+                'exclude_from_sitemap' => filter_var($entry->exclude_from_sitemap, FILTER_VALIDATE_BOOLEAN),
                 'published' => (bool) $entry->published,
                 'collection' => $entry->collection,
                 'updated_at' => Carbon::make($entry->updated_at)->format('Y-m-d\TH:i:sP'),
