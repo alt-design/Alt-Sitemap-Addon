@@ -260,7 +260,7 @@ class AltSitemapController
             $terms = $this->getEloquentTerms()->filter(function ($term) use ($excludeTaxonomiesFromSitemap) {
                 return $term['exclude_from_sitemap'] === false &&
                     in_array($term['taxonomy'], $excludeTaxonomiesFromSitemap) === false &&
-                    $this->termOpens($term['template'] ?? $this->termTemplate($term['taxonomy']), $term['uri']);
+                    $this->termOpens($term['template'] ?? $this->termTemplate($term['taxonomy']), $term['uri'], $term['site']);
             });
 
             foreach ($terms as $term) {
@@ -271,7 +271,7 @@ class AltSitemapController
             $terms = $this->getFlatFileTerms()->filter(function ($term) use ($excludeTaxonomiesFromSitemap) {
                 return $term->exclude_from_sitemap === false &&
                     in_array($term->taxonomy->handle, $excludeTaxonomiesFromSitemap) === false &&
-                    $this->termOpens($term->template(), $term->url());
+                    $this->termOpens($term->template(), $term->url(), $term->locale());
             });
 
             foreach ($terms as $term) {
@@ -310,7 +310,7 @@ class AltSitemapController
         $terms = Term::all()->filter(function ($term) use ($excludeTaxonomiesFromSitemap) {
             return $term->exclude_from_sitemap === false &&
                 in_array($term->taxonomy->handle, $excludeTaxonomiesFromSitemap) === false &&
-                $this->termOpens($term->template(), $term->url());
+                $this->termOpens($term->template(), $term->url(), $term->locale());
         });
 
         foreach ($terms as $term) {
@@ -371,10 +371,15 @@ class AltSitemapController
     /**
      * Statamic answers "not found" for a term whose template does not exist, so it is only
      * listed when the template is there or the site serves the address with its own route.
+     * On a multi-site install the template can sit in a folder named after the term's site.
      */
-    private function termOpens(string $template, ?string $uri): bool
+    private function termOpens(?string $template, ?string $uri, string $site): bool
     {
-        return $uri !== null && (view()->exists($template) || $this->hasOwnRoute($uri));
+        if ($uri === null) {
+            return false;
+        }
+
+        return ($template && (view()->exists($template) || view()->exists("{$site}.{$template}"))) || $this->hasOwnRoute($uri);
     }
 
     /**
@@ -390,8 +395,11 @@ class AltSitemapController
 
     private function hasOwnRoute(string $uri): bool
     {
+        // Routes are matched without the subfolder a site may be installed in, which url() adds.
+        $url = Str::startsWith($uri, '/') ? request()->getSchemeAndHttpHost() . $uri : $uri;
+
         try {
-            return Route::getRoutes()->match(Request::create(url($uri)))->getName() !== 'statamic.site';
+            return Route::getRoutes()->match(Request::create($url))->getName() !== 'statamic.site';
         } catch (HttpExceptionInterface) {
             return false;
         }

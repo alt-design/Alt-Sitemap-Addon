@@ -2,6 +2,7 @@
 
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Support\Facades\Route;
+use Statamic\Facades\Site;
 use Statamic\Facades\Taxonomy;
 use Statamic\Facades\Term;
 use Statamic\Testing\Concerns\PreventsSavingStacheItemsToDisk;
@@ -42,4 +43,25 @@ it('keeps a term the site serves with its own route', function () {
     $this->get('/colour/red')->assertOk();
 
     $this->get('/sitemap.xml')->assertSee('<loc>http://localhost/colour/red</loc>', false);
+});
+
+it('lists a term whose template is in the folder for its own site', function () {
+    Site::setSites([
+        'default' => ['name' => 'English', 'url' => '/', 'locale' => 'en'],
+        'fr' => ['name' => 'French', 'url' => '/fr/', 'locale' => 'fr'],
+    ]);
+    config()->set(['statamic.system.multisite' => true, 'statamic.editions.pro' => true]);
+    Taxonomy::find('colour')->sites(['default', 'fr'])->save();
+    Term::find('colour::red')->in('fr')->data(['title' => 'rouge'])->save();
+
+    $this->get('/sitemap.xml')
+        ->assertOk()
+        ->assertDontSee('/fr/colour/red', false);
+
+    view()->addLocation(__DIR__ . '/../__fixtures__/site-views');
+
+    $this->get('/sitemap.xml')
+        ->assertOk()
+        ->assertSee('/fr/colour/red', false)
+        ->assertDontSee('<loc>http://localhost/colour/red</loc>', false);
 });
